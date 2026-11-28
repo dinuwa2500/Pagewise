@@ -7,10 +7,15 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../../../core/theme/reader_theme.dart';
 import '../../../library/data/models/book_model.dart';
 import '../../../library/presentation/controllers/library_controller.dart';
+import '../../../settings/presentation/controllers/paper_feel_controller.dart';
+import '../widgets/book_page_frame.dart';
+import '../widgets/dimming_and_warmth_overlay.dart';
 import '../widgets/jump_to_page_dialog.dart';
+import '../widgets/page_turn_transition.dart';
+import '../widgets/paper_feel_bottom_sheet.dart';
+import '../widgets/paper_noise_overlay.dart';
 import '../widgets/reader_app_bar.dart';
 import '../widgets/reader_bottom_bar.dart';
-import '../widgets/reader_theme_selector.dart';
 import '../widgets/table_of_contents_sheet.dart';
 
 class ReaderScreen extends ConsumerStatefulWidget {
@@ -22,14 +27,17 @@ class ReaderScreen extends ConsumerStatefulWidget {
   ConsumerState<ReaderScreen> createState() => _ReaderScreenState();
 }
 
-class _ReaderScreenState extends ConsumerState<ReaderScreen> {
+class _ReaderScreenState extends ConsumerState<ReaderScreen> with SingleTickerProviderStateMixin {
   late final PdfViewerController _pdfController;
   late int _currentPage;
   late int _totalPages;
   bool _showBars = false; // By default shows nothing except the page
   List<PdfOutlineNode>? _outline;
-  ReaderThemeMode _themeMode = ReaderThemeMode.paper;
   bool _isDocumentReady = false;
+
+  // 60fps Page-turn animation controller
+  late final AnimationController _turnAnimController;
+  bool _isTurnForward = true;
 
   @override
   void initState() {
@@ -37,6 +45,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _pdfController = PdfViewerController();
     _currentPage = widget.book.lastReadPage;
     _totalPages = widget.book.totalPages;
+
+    _turnAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
 
     // Apply immersive mode by default
     _updateSystemUi();
@@ -57,6 +70,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   @override
   void dispose() {
+    _turnAnimController.dispose();
     // Restore system UI when leaving reader
     SystemChrome.setEnabledSystemUIMode(
       SystemUiMode.manual,
@@ -85,8 +99,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         );
   }
 
+  void _triggerTurnAnimation({required bool isForward}) {
+    final paperFeel = ref.read(paperFeelControllerProvider);
+    _isTurnForward = isForward;
+    PageTurnFeedback.play(paperFeel.enablePageTurnSound);
+    _turnAnimController.forward(from: 0.0);
+  }
+
   void _goToPreviousPage() {
     if (_currentPage > 1) {
+      _triggerTurnAnimation(isForward: false);
       final target = _currentPage - 1;
       _pdfController.goToPage(pageNumber: target);
       _onPageChanged(target);
@@ -95,6 +117,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   void _goToNextPage() {
     if (_currentPage < _totalPages) {
+      _triggerTurnAnimation(isForward: true);
       final target = _currentPage + 1;
       _pdfController.goToPage(pageNumber: target);
       _onPageChanged(target);
@@ -103,8 +126,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   void _goToPage(int page) {
     final clamped = page.clamp(1, _totalPages > 0 ? _totalPages : 1);
-    _pdfController.goToPage(pageNumber: clamped);
-    _onPageChanged(clamped);
+    if (clamped != _currentPage) {
+      _triggerTurnAnimation(isForward: clamped > _currentPage);
+      _pdfController.goToPage(pageNumber: clamped);
+      _onPageChanged(clamped);
+    }
   }
 
   Future<void> _loadOutline() async {
@@ -126,8 +152,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     }
   }
 
-  void _openTableOfContents() {
-    final theme = ReaderThemeOption.getByMode(_themeMode);
+  void _openTableOfContents(ReaderThemeOption theme) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -156,73 +181,108 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     );
   }
 
-  void _openThemeSelector() {
+  void _openPaperFeelSettings() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => ReaderThemeSelectorSheet(
-        currentMode: _themeMode,
-        onSelectMode: (mode) {
-          setState(() {
-            _themeMode = mode;
-          });
-        },
-      ),
+      builder: (_) => const PaperFeelBottomSheet(),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final currentTheme = ReaderThemeOption.getByMode(_themeMode);
+    final paperFeel = ref.watch(paperFeelControllerProvider);
+    final currentTheme = ReaderThemeOption.getByMode(paperFeel.themeMode);
+    final isDark = currentTheme.brightness == Brightness.dark;
+
+    // Build the core PDF viewer widget
+    final pdfWidget = PdfViewer.file(
+      widget.book.filePath,
+      controller: _pdfController,
+      initialPageNumber: widget.book.lastReadPage,
+      params: PdfViewerParams(
+        margin: 0.0,
+        backgroundColor: currentTheme.backgroundColor,
+        pageAnchor: PdfPageAnchor.center,
+        panAxis: PanAxis.horizontal,
+        // Horizontal page-by-page layout
+        layoutPages: (pages, params) {
+          final height = pages.fold(0.0, (prev, page) => math.max(prev, page.height));
+          final pageLayouts = <Rect>[];
+          double x = 0;
+          for (final page in pages) {
+            pageLayouts.add(
+              Rect.fromLTWH(
+                x,
+                (height - page.height) / 2,
+                page.width,
+                page.height,
+              ),
+            );
+            x += page.width;
+          }
+          return PdfPageLayout(
+            pageLayouts: pageLayouts,
+            documentSize: Size(x, height),
+          );
+        },
+        onViewerReady: (document, controller) {
+          setState(() {
+            _totalPages = document.pages.length;
+            _isDocumentReady = true;
+          });
+          _loadOutline();
+        },
+        onPageChanged: _onPageChanged,
+      ),
+    );
+
+    // Apply ColorFilter matrix (Sepia, Paper tint, or Night mode inversion)
+    final filteredViewer = currentTheme.colorFilter != null
+        ? ColorFiltered(
+            colorFilter: currentTheme.colorFilter!,
+            child: pdfWidget,
+          )
+        : pdfWidget;
 
     return Scaffold(
       backgroundColor: currentTheme.backgroundColor,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // The PDF Viewer with horizontal page-by-page layout
-          PdfViewer.file(
-            widget.book.filePath,
-            controller: _pdfController,
-            initialPageNumber: widget.book.lastReadPage,
-            params: PdfViewerParams(
-              margin: 0.0,
-              backgroundColor: currentTheme.backgroundColor,
-              pageAnchor: PdfPageAnchor.center,
-              panAxis: PanAxis.horizontal,
-              // Horizontal page-by-page layout
-              layoutPages: (pages, params) {
-                final height = pages.fold(0.0, (prev, page) => math.max(prev, page.height));
-                final pageLayouts = <Rect>[];
-                double x = 0;
-                for (final page in pages) {
-                  pageLayouts.add(
-                    Rect.fromLTWH(
-                      x,
-                      (height - page.height) / 2,
-                      page.width,
-                      page.height,
-                    ),
-                  );
-                  x += page.width;
-                }
-                return PdfPageLayout(
-                  pageLayouts: pageLayouts,
-                  documentSize: Size(x, height),
-                );
-              },
-              onViewerReady: (document, controller) {
-                setState(() {
-                  _totalPages = document.pages.length;
-                  _isDocumentReady = true;
-                });
-                _loadOutline();
-              },
-              onPageChanged: _onPageChanged,
-            ),
+          // 1. Physical Book Page Frame (Spine Gutter Shadow + Layered Page Stack Effect)
+          BookPageFrame(
+            enableSpineShadow: paperFeel.enableBookSpineShadow,
+            enablePageStack: paperFeel.enablePageStackEffect,
+            isDark: isDark,
+            child: filteredViewer,
           ),
 
-          // Tap gesture zones: left tap = prev page, right tap = next page, center tap = toggle bars
+          // 2. Subtle Paper-Grain Noise Texture Overlay (4% opacity)
+          if (paperFeel.enablePaperTexture)
+            PaperNoiseOverlay(
+              opacity: paperFeel.paperTextureOpacity,
+              isDark: isDark,
+            ),
+
+          // 3. Smooth 60fps Page-Turn Animation (Curl / Slide with shadow)
+          PageTurnVisualEffect(
+            animation: _turnAnimController,
+            isForward: _isTurnForward,
+            animationType: paperFeel.pageTurnAnimation,
+            isDark: isDark,
+          ),
+
+          // 4. In-Reader Brightness Dimming (below hardware min) + Auto Warm Light (circadian)
+          DimmingAndWarmthOverlay(
+            brightness: paperFeel.readerBrightness,
+            autoWarmLight: paperFeel.autoWarmLight,
+            warmthIntensity: paperFeel.warmLightIntensity,
+            currentWarmthFactor: paperFeel.getCurrentWarmthFactor(),
+          ),
+
+          // 5. Tap gesture zones: left tap = prev page, right tap = next page, center tap = toggle bars
           Positioned.fill(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -260,7 +320,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             ),
           ),
 
-          // Top App Bar
+          // 6. Top App Bar (Slides in when center is tapped)
           Positioned(
             top: 0,
             left: 0,
@@ -269,14 +329,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
               title: widget.book.title,
               isVisible: _showBars,
               onBack: () => Navigator.of(context).pop(),
-              onOpenToc: _openTableOfContents,
+              onOpenToc: () => _openTableOfContents(currentTheme),
               onOpenJumpToPage: _openJumpToPage,
-              onOpenThemeSelector: _openThemeSelector,
+              onOpenThemeSelector: _openPaperFeelSettings,
               themeOption: currentTheme,
             ),
           ),
 
-          // Bottom Navigation Bar
+          // 7. Bottom Navigation Bar (Slides in when center is tapped)
           Positioned(
             bottom: 0,
             left: 0,
@@ -293,7 +353,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             ),
           ),
 
-          // Loading indicator while document initializes
+          // 8. Loading indicator while document initializes
           if (!_isDocumentReady)
             Container(
               color: currentTheme.backgroundColor,

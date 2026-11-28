@@ -1,6 +1,9 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pagewise/core/theme/reader_theme.dart';
 import 'package:pagewise/core/utils/file_utils.dart';
 import 'package:pagewise/features/library/data/models/book_model.dart';
+import 'package:pagewise/features/settings/data/models/paper_feel_settings.dart';
 
 void main() {
   group('BookModel Tests', () {
@@ -60,6 +63,52 @@ void main() {
       expect(reconstructed.totalPages, book.totalPages);
       expect(reconstructed.lastReadPage, book.lastReadPage);
       expect(reconstructed.fileSizeBytes, book.fileSizeBytes);
+    });
+  });
+
+  group('PaperFeelSettings Tests', () {
+    test('PaperFeelSettings serialization toMap/fromMap', () {
+      const settings = PaperFeelSettings(
+        themeMode: ReaderThemeMode.sepia,
+        enablePaperTexture: true,
+        paperTextureOpacity: 0.04,
+        enableBookSpineShadow: true,
+        enablePageStackEffect: true,
+        pageTurnAnimation: PageTurnAnimationType.curl,
+        enablePageTurnSound: true,
+        readerBrightness: 0.75,
+        autoWarmLight: true,
+        warmLightIntensity: 0.8,
+      );
+
+      final map = settings.toMap();
+      final restored = PaperFeelSettings.fromMap(map);
+
+      expect(restored.themeMode, ReaderThemeMode.sepia);
+      expect(restored.enablePaperTexture, true);
+      expect(restored.paperTextureOpacity, 0.04);
+      expect(restored.pageTurnAnimation, PageTurnAnimationType.curl);
+      expect(restored.readerBrightness, 0.75);
+      expect(restored.warmLightIntensity, 0.8);
+    });
+
+    test('ReaderThemeOption presets have expected theme modes and matrices', () {
+      expect(ReaderThemeOption.presets.length, 4);
+
+      final paper = ReaderThemeOption.getByMode(ReaderThemeMode.paper);
+      expect(paper.backgroundColor.toARGB32(), 0xFFFBF7EE);
+      expect(paper.colorFilter, isNotNull);
+
+      final sepia = ReaderThemeOption.getByMode(ReaderThemeMode.sepia);
+      expect(sepia.backgroundColor.toARGB32(), 0xFFF4ECD8);
+      expect(sepia.colorFilter, isNotNull);
+
+      final night = ReaderThemeOption.getByMode(ReaderThemeMode.night);
+      expect(night.brightness, Brightness.dark);
+      expect(night.colorFilter, isNotNull);
+
+      final white = ReaderThemeOption.getByMode(ReaderThemeMode.classicWhite);
+      expect(white.colorFilter, isNull);
     });
   });
 
