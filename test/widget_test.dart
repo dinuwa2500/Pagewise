@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pagewise/core/theme/reader_theme.dart';
 import 'package:pagewise/core/utils/file_utils.dart';
 import 'package:pagewise/features/library/data/models/book_model.dart';
+import 'package:pagewise/features/reader/data/models/bookmark_model.dart';
+import 'package:pagewise/features/reader/data/models/highlight_model.dart';
 import 'package:pagewise/features/settings/data/models/paper_feel_settings.dart';
 
 void main() {
@@ -63,6 +65,55 @@ void main() {
       expect(reconstructed.totalPages, book.totalPages);
       expect(reconstructed.lastReadPage, book.lastReadPage);
       expect(reconstructed.fileSizeBytes, book.fileSizeBytes);
+    });
+  });
+
+  group('Bookmark & Highlight Tests', () {
+    test('BookmarkModel serialization toMap and fromMap', () {
+      final now = DateTime.now();
+      final bookmark = BookmarkModel(
+        id: 'bm-1',
+        bookId: 'book-100',
+        pageNumber: 42,
+        snippet: 'It was the best of times, it was the worst of times...',
+        createdAt: now,
+      );
+
+      final map = bookmark.toMap();
+      final restored = BookmarkModel.fromMap(map);
+
+      expect(restored.id, 'bm-1');
+      expect(restored.bookId, 'book-100');
+      expect(restored.pageNumber, 42);
+      expect(restored.snippet, bookmark.snippet);
+      expect(restored.createdAt.millisecondsSinceEpoch, now.millisecondsSinceEpoch);
+    });
+
+    test('HighlightModel serialization and 4-color palette', () {
+      expect(HighlightColors.palette.length, 4);
+
+      final now = DateTime.now();
+      final highlight = HighlightModel(
+        id: 'hl-1',
+        bookId: 'book-100',
+        pageNumber: 15,
+        text: 'All happy families are alike; each unhappy family is unhappy in its own way.',
+        colorIndex: 2, // Sky blue
+        note: 'Memorable opening line',
+        normalizedY: 0.28,
+        createdAt: now,
+      );
+
+      expect(highlight.color, HighlightColors.palette[2]);
+
+      final map = highlight.toMap();
+      final restored = HighlightModel.fromMap(map);
+
+      expect(restored.id, highlight.id);
+      expect(restored.text, highlight.text);
+      expect(restored.colorIndex, 2);
+      expect(restored.note, 'Memorable opening line');
+      expect(restored.normalizedY, 0.28);
     });
   });
 
